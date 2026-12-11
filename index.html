@@ -32,6 +32,7 @@ button,input{font:inherit;color:inherit}
 .wrap{max-width:560px;margin:0 auto;padding:max(18px,env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom))}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:999px;padding:14px 22px;font-weight:600;cursor:pointer;background:var(--panel2);transition:transform .08s}
 .btn:active{transform:scale(.97)}
+a.btn{color:var(--text)}
 .btn.primary{background:var(--accent);color:#fff}
 .btn.ghost{background:transparent;border:1px solid var(--line)}
 .btn.danger{background:transparent;border:1px solid var(--bad);color:var(--bad)}
@@ -129,6 +130,10 @@ button,input{font:inherit;color:inherit}
 .stamp{bottom:190px}
 .codebox{font-family:var(--display);font-weight:800;font-size:38px;letter-spacing:.18em;text-align:center;padding:6px 0}
 .codein{text-align:center;font-family:var(--display);font-weight:800;font-size:30px!important;letter-spacing:.25em;text-transform:uppercase}
+.seg{display:flex;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:4px;gap:4px;margin:0 0 14px}
+.seg button{flex:1;border:0;border-radius:9px;padding:11px;background:transparent;font-weight:700;cursor:pointer}
+.seg button.on{background:var(--accent);color:#fff}
+.badge.priv{background:#ffffff14;color:var(--muted)}
 .linkrow{display:flex;gap:8px;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px;word-break:break-all}
 </style>
 </head>
@@ -405,7 +410,7 @@ async function adminHome(){
     const d=b.event_date?b.event_date.split('-'):null, mon=d?new Date(d[0],d[1]-1,d[2]).toLocaleDateString(undefined,{month:'short'}):'';
     return `<div class="card gcard" data-id="${b.id}"><div class="dt"><small>${esc(mon)}</small><b>${d?+d[2]:'–'}</b></div>
      <div style="flex:1;min-width:0"><h3>${esc(b.title)}</h3><div class="muted" style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.location||'No location')}</div>
-     <div class="row" style="margin-top:6px;gap:8px"><span class="badge ${b.is_open?'open':'closed'}">${b.is_open?'Open':'Closed'}</span><span class="muted" style="font-size:13px">${b.count??'–'} photos</span></div></div></div>`;
+     <div class="row wrapr" style="margin-top:6px;gap:6px 8px"><span class="badge ${b.is_open?'open':'closed'}">${b.is_open?'Open':'Closed'}</span><span class="badge priv">${b.category==='wedding'?'Wedding':'Event'}</span>${b.is_private===false?'<span class="badge priv">Public</span>':'<span class="badge priv">Private</span>'}<span class="muted" style="font-size:13px">${b.count??'–'} photos</span></div></div></div>`;
   }).join('');
   gl.onclick=e=>{ const c=e.target.closest('.gcard'); if(c) boothDetail(A.booths.find(b=>b.id===c.dataset.id)); };
 }
@@ -416,11 +421,15 @@ function createSheet(){
     <label class="field"><span>Title</span><input id="t" maxlength="80" placeholder="Sarah & Ben"></label>
     <label class="field"><span>Date</span><input id="d" type="date" value="${today}"></label>
     <label class="field"><span>Location</span><input id="l" maxlength="100" placeholder="The Fort Garry Hotel"></label>
+    <div class="field"><span>Category</span><div class="seg" id="cat"><button type="button" data-v="event" class="on">Event</button><button type="button" data-v="wedding">Wedding</button></div></div>
+    <label class="tog" style="border:0;padding:0 0 10px"><div><b>Private gallery</b><div class="muted" style="font-size:13px">Hidden from your website. Only guests with the QR, code or link can see it.</div></div><span class="sw"><input type="checkbox" id="pv" checked><span></span></span></label>
     <div class="row" style="margin-top:6px"><button class="btn ghost" id="c" style="flex:1">Cancel</button><button class="btn primary" id="s" style="flex:2">Create & get QR</button></div></div>`;
   document.body.appendChild(el);
   el.onclick=e=>{ if(e.target===el) el.remove(); }; $('#c',el).onclick=()=>el.remove();
+  let category='event';
+  $('#cat',el).onclick=e=>{ const b=e.target.closest('button'); if(!b) return; category=b.dataset.v; [...$('#cat',el).children].forEach(x=>x.classList.toggle('on',x===b)); };
   $('#s',el).onclick=async()=>{
-    const row={ title:$('#t',el).value.trim(), event_date:$('#d',el).value, location:$('#l',el).value.trim() };
+    const row={ title:$('#t',el).value.trim(), event_date:$('#d',el).value, location:$('#l',el).value.trim(), category, is_private:$('#pv',el).checked };
     if(!row.title) return toast('Give it a title');
     const s=$('#s',el); s.disabled=true; s.textContent='Creating gallery…';
     try{ const b=(await adminApi('create',row)).booth; el.remove(); boothDetail(b); }
@@ -442,11 +451,13 @@ function boothDetail(b){
      <button class="btn" id="shr" style="flex:1">Share link</button><button class="btn" id="opn" style="flex:1">Test booth</button></div>
    <div class="card toggles" style="margin-top:16px">
      <label class="tog"><div><b>Accepting photos</b><div class="muted" style="font-size:13px">Turn off after the event</div></div><span class="sw"><input type="checkbox" id="op" ${b.is_open?'checked':''}><span></span></span></label>
+     <div class="tog"><div><b>Category</b><div class="muted" style="font-size:13px">Where it’s filed on your site</div></div><div class="seg" id="dcat" style="margin:0;width:170px"><button type="button" data-v="event" class="${b.category!=='wedding'?'on':''}">Event</button><button type="button" data-v="wedding" class="${b.category==='wedding'?'on':''}">Wedding</button></div></div>
+     <label class="tog"><div><b>Private gallery</b><div class="muted" style="font-size:13px">Hidden from your website; only people with the QR, code or link</div></div><span class="sw"><input type="checkbox" id="dpv" ${b.is_private!==false?'checked':''}><span></span></span></label>
      <label class="tog"><div><b>Show “See the gallery” to guests</b><div class="muted" style="font-size:13px">Links to the gallery page on your site</div></div><span class="sw"><input type="checkbox" id="sg" ${b.show_gallery?'checked':''}><span></span></span></label></div>
    <div class="row wrapr" style="margin-top:16px">
      <a class="btn" style="flex:1;text-decoration:none" href="${esc(b.gallery_url)}" target="_blank">View gallery</a>
      <a class="btn" style="flex:1;text-decoration:none" href="${esc(b.admin_url||'')}" target="_blank">Gallery admin</a></div>
-   <p class="muted" style="font-size:13px;margin-top:14px">Photos, cover, password and privacy are managed in your gallery admin, like any other gallery.</p>
+   <p class="muted" style="font-size:13px;margin-top:14px">Photos, cover and password are managed in your gallery admin, like any other gallery.</p>
    <button class="btn danger block" id="rm" style="margin-top:28px">Remove photobooth</button>
    <p class="muted" style="font-size:12px;text-align:center;margin-top:8px">Stops the QR code working. The gallery and photos stay on your site.</p></div>`;
   $('#qr').appendChild(drawQR(link,520));
@@ -459,6 +470,11 @@ function boothDetail(b){
   const flag=async(k,v,el)=>{ try{ await adminApi('update',{gid:b.id,[k]:v}); b[k]=v; toast('Saved'); }catch(e){ el.checked=!v; toast(e.message); } };
   $('#op').onchange=e=>flag('is_open',e.target.checked,e.target);
   $('#sg').onchange=e=>flag('show_gallery',e.target.checked,e.target);
+  $('#dpv').onchange=e=>flag('is_private',e.target.checked,e.target);
+  $('#dcat').onclick=async e=>{ const btn=e.target.closest('button'); if(!btn||btn.dataset.v===(b.category||'event')) return;
+    const prev=b.category||'event'; [...$('#dcat').children].forEach(x=>x.classList.toggle('on',x===btn));
+    try{ await adminApi('update',{gid:b.id,category:btn.dataset.v}); b.category=btn.dataset.v; toast('Saved'); }
+    catch(err){ [...$('#dcat').children].forEach(x=>x.classList.toggle('on',x.dataset.v===prev)); toast(err.message); } };
   $('#rm').onclick=async()=>{ if(!confirm(`Remove the photobooth for "${b.title}"? The QR code will stop working. The gallery stays on your site.`)) return; try{ await adminApi('remove',{gid:b.id}); toast('Removed'); adminHome(); }catch(e){ toast(e.message); } };
 }
 

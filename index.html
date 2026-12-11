@@ -122,6 +122,14 @@ button,input{font:inherit;color:inherit}
 .sheet .card{width:100%;max-width:560px;margin:0 auto;border-radius:24px 24px 0 0;padding:22px 18px calc(22px + env(safe-area-inset-bottom))}
 .back{background:none;border:0;padding:6px 0;cursor:pointer;color:var(--muted);font-weight:600}
 .empty{padding:40px 10px;text-align:center;color:var(--muted)}
+.filters{position:absolute;left:0;right:0;bottom:calc(128px + env(safe-area-inset-bottom));display:flex;gap:8px;overflow-x:auto;padding:4px 16px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.filters::-webkit-scrollbar{display:none}
+.fchip{flex-shrink:0;border:0;border-radius:99px;padding:8px 14px;font-size:13px;font-weight:700;background:#0007;color:#fff;backdrop-filter:blur(8px);cursor:pointer;white-space:nowrap}
+.fchip.on{background:#fff;color:#111}
+.stamp{bottom:190px}
+.codebox{font-family:var(--display);font-weight:800;font-size:38px;letter-spacing:.18em;text-align:center;padding:6px 0}
+.codein{text-align:center;font-family:var(--display);font-weight:800;font-size:30px!important;letter-spacing:.25em;text-transform:uppercase}
+.linkrow{display:flex;gap:8px;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px;word-break:break-all}
 </style>
 </head>
 <body>
@@ -178,6 +186,8 @@ async function posterPNG(b){
   y+=40+qs+90; x.fillStyle='#141118'; x.font='800 64px "Bricolage Grotesque", sans-serif'; x.fillText('Scan. Snap. Share.',W/2,y);
   x.font='500 34px Inter, sans-serif'; x.fillStyle='#5a5463';
   x.fillText('Open your phone camera and point it at the code',W/2,y+64); x.fillText('No app or sign-up needed',W/2,y+112);
+  if(b.code){ x.font='600 30px Inter, sans-serif'; x.fillStyle='#141118';
+    x.fillText(`Not here? Go to ${baseUrl().replace(/^https?:\/\//,'')} and enter code ${b.code}`,W/2,y+178); }
   x.font='600 28px Inter, sans-serif'; x.fillStyle='#141118'; x.fillText('JDX CONCEPTS', W/2, H-60);
   return new Promise(r=>c.toBlob(r,'image/png'));
 }
@@ -188,8 +198,42 @@ async function shareOrDownload(blob,name,title){
   downloadBlob(blob,name);
 }
 
+/* ================= FILTERS ================= */
+const FILTERS = [
+  { n:'Normal',  f:'none' },
+  { n:'Vivid',   f:'saturate(1.45) contrast(1.08)' },
+  { n:'Warm',    f:'sepia(0.22) saturate(1.2) brightness(1.04)' },
+  { n:'Vintage', f:'sepia(0.5) contrast(1.05) brightness(1.06) saturate(0.8)' },
+  { n:'Soft',    f:'brightness(1.08) contrast(0.88) saturate(0.9)' },
+  { n:'B&W',     f:'grayscale(1) contrast(1.1)' },
+  { n:'Noir',    f:'grayscale(1) contrast(1.45) brightness(0.92)' }
+];
+// Canvas filter support check (older Safari ignores ctx.filter) → pixel fallback
+const canvasFilterOK = (()=>{ try{ const c=document.createElement('canvas').getContext('2d'); c.filter='grayscale(1)'; return c.filter==='grayscale(1)'; }catch(e){ return false; } })();
+function filterMatrix(str){
+  let M=[1,0,0,0, 0,1,0,0, 0,0,1,0];              // 3x4 affine (rgb + offset 0..255)
+  const mul=(A)=>{ const R=[]; for(let r=0;r<3;r++){ for(let c=0;c<4;c++){ let v=0; for(let k=0;k<3;k++) v+=A[r*4+k]*M[k*4+c]; if(c===3) v+=A[r*4+3]; R.push(v); } } M=R; };
+  for(const m of str.matchAll(/(\w[\w-]*)\(([\d.]+)\)/g)){
+    const a=parseFloat(m[2]), i=1-a;
+    if(m[1]==='brightness') mul([a,0,0,0, 0,a,0,0, 0,0,a,0]);
+    if(m[1]==='contrast'){ const o=(0.5-0.5*a)*255; mul([a,0,0,o, 0,a,0,o, 0,0,a,o]); }
+    if(m[1]==='saturate') mul([.213+.787*a,.715-.715*a,.072-.072*a,0, .213-.213*a,.715+.285*a,.072-.072*a,0, .213-.213*a,.715-.715*a,.072+.928*a,0]);
+    if(m[1]==='grayscale') mul([.2126+.7874*i,.7152-.7152*i,.0722-.0722*i,0, .2126-.2126*i,.7152+.2848*i,.0722-.0722*i,0, .2126-.2126*i,.7152-.7152*i,.0722+.9278*i,0]);
+    if(m[1]==='sepia') mul([.393+.607*i,.769-.769*i,.189-.189*i,0, .349-.349*i,.686+.314*i,.168-.168*i,0, .272-.272*i,.534-.534*i,.131+.869*i,0]);
+  }
+  return M;
+}
+function applyFilterPixels(ctx,W,H,str){
+  const M=filterMatrix(str), img=ctx.getImageData(0,0,W,H), d=img.data;
+  for(let p=0;p<d.length;p+=4){ const r=d[p],g=d[p+1],b=d[p+2];
+    d[p]  =M[0]*r+M[1]*g+M[2]*b+M[3];
+    d[p+1]=M[4]*r+M[5]*g+M[6]*b+M[7];
+    d[p+2]=M[8]*r+M[9]*g+M[10]*b+M[11]; }
+  ctx.putImageData(img,0,0);
+}
+
 /* ================= GUEST ================= */
-const G = { booth:null, name:'', stream:null, facing:'user', timer:true, frame:true, canvas:null };
+const G = { booth:null, name:'', stream:null, facing:'user', timer:true, frame:true, canvas:null, filter:0 };
 
 async function guestStart(gid){
   app.innerHTML=`<div class="center-msg"><div><div class="brand" style="justify-content:center"><i></i><b>Loading…</b></div><div class="prog"><i></i></div></div></div>`;
@@ -220,12 +264,19 @@ async function openCamera(){
     <video id="v" playsinline autoplay muted class="${G.facing==='user'?'mirror':''}"></video>
     <div class="top"><button class="round" id="x" aria-label="Close">${ICON.close}</button><span class="t">${esc(b.title)}</span><button class="round" id="fl" aria-label="Switch camera">${ICON.flip}</button></div>
     <div class="stamp ${G.frame?'':'hidden'}" id="st"><b>${esc(b.title)}</b><small>${esc([fmtDate(b.event_date),b.location].filter(Boolean).join(' · '))}</small></div>
+    <div class="filters" id="fs">${FILTERS.map((f,i)=>`<button class="fchip ${i===G.filter?'on':''}" data-i="${i}">${esc(f.n)}</button>`).join('')}</div>
     <div class="count hidden" id="ct"></div><div class="flash" id="fx"></div>
     <div class="bar"><button class="round ${G.timer?'on':''}" id="tm">${G.timer?'3s':'OFF'}</button><button class="shutter" id="sh" aria-label="Take photo"></button><button class="round ${G.frame?'on':''}" id="fr">TAG</button></div></div>
     <input type="file" id="fallback" accept="image/*" capture="${G.facing==='user'?'user':'environment'}" class="hidden">`;
   $('#x').onclick=()=>{ stopStream(); guestWelcome(); };
   $('#fl').onclick=()=>{ G.facing=G.facing==='user'?'environment':'user'; openCamera(); };
   $('#tm').onclick=e=>{ G.timer=!G.timer; e.currentTarget.classList.toggle('on',G.timer); e.currentTarget.textContent=G.timer?'3s':'OFF'; };
+  const setFilter=i=>{ G.filter=(i+FILTERS.length)%FILTERS.length; $('#v').style.filter=FILTERS[G.filter].f; [...document.querySelectorAll('.fchip')].forEach(c=>c.classList.toggle('on',+c.dataset.i===G.filter)); document.querySelector(`.fchip[data-i="${G.filter}"]`)?.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'}); };
+  setFilter(G.filter);
+  $('#fs').onclick=e=>{ const c=e.target.closest('.fchip'); if(c) setFilter(+c.dataset.i); };
+  let sx=null; const v0=$('#v');
+  v0.addEventListener('touchstart',e=>{ sx=e.touches[0].clientX; },{passive:true});
+  v0.addEventListener('touchend',e=>{ if(sx==null) return; const dx=e.changedTouches[0].clientX-sx; if(Math.abs(dx)>50) setFilter(G.filter+(dx<0?1:-1)); sx=null; });
   $('#fr').onclick=e=>{ G.frame=!G.frame; e.currentTarget.classList.toggle('on',G.frame); $('#st').classList.toggle('hidden',!G.frame); };
   $('#fallback').onchange=async e=>{ const f=e.target.files[0]; if(!f) return; const bmp=await createImageBitmap(f,{imageOrientation:'from-image'}); G.canvas=await compose(bmp,bmp.width,bmp.height,false); preview(); };
   try{
@@ -247,7 +298,11 @@ async function shoot(){
 async function compose(src,w,h,mirror,crop=[0,0]){
   const MAX=2400, s=Math.min(1,MAX/Math.max(w,h)), W=Math.round(w*s), H=Math.round(h*s);
   const c=document.createElement('canvas'); c.width=W; c.height=H; const x=c.getContext('2d');
-  x.save(); if(mirror){ x.translate(W,0); x.scale(-1,1); } x.drawImage(src,crop[0],crop[1],w,h,0,0,W,H); x.restore();
+  const fstr=FILTERS[G.filter].f;
+  x.save(); if(mirror){ x.translate(W,0); x.scale(-1,1); }
+  if(fstr!=='none' && canvasFilterOK) x.filter=fstr;
+  x.drawImage(src,crop[0],crop[1],w,h,0,0,W,H); x.restore();
+  if(fstr!=='none' && !canvasFilterOK) applyFilterPixels(x,W,H,fstr);
   if(G.frame){
     await document.fonts.ready; const b=G.booth, band=Math.round(H*0.17);
     const gr=x.createLinearGradient(0,H-band*1.6,0,H); gr.addColorStop(0,'rgba(0,0,0,0)'); gr.addColorStop(1,'rgba(0,0,0,.65)');
@@ -378,6 +433,10 @@ function boothDetail(b){
    <div class="topbar"><button class="back" id="bk">‹ Photobooths</button></div>
    <div class="qrcard"><h2>${esc(b.title)}</h2><div class="m">${esc(longDate(b.event_date))}${b.location?'<br>'+esc(b.location):''}</div>
      <div id="qr"></div><div class="cta">Scan to take a photo</div></div>
+   ${b.code?`<div class="card" style="margin-top:14px;text-align:center">
+     <div class="muted" style="font-size:13px">Event code, for guests who aren’t at the event</div>
+     <div class="codebox">${esc(b.code)}</div>
+     <div class="linkrow"><span style="flex:1">${esc(shortLink(b.code))}</span><button class="btn sm" id="cpy">Copy</button></div></div>`:''}
    <div class="row wrapr" style="margin-top:14px">
      <button class="btn primary" id="pdl" style="flex:1 1 100%">Download QR poster</button>
      <button class="btn" id="shr" style="flex:1">Share link</button><button class="btn" id="opn" style="flex:1">Test booth</button></div>
@@ -393,7 +452,9 @@ function boothDetail(b){
   $('#qr').appendChild(drawQR(link,520));
   $('#bk').onclick=adminHome;
   $('#pdl').onclick=async()=>shareOrDownload(await posterPNG(b),`${slug(b.title)}-qr-poster.png`,b.title);
-  $('#shr').onclick=async()=>{ if(navigator.share){ try{ await navigator.share({title:b.title,text:`Snap a photo for ${b.title}!`,url:link}); }catch(e){} } else { await navigator.clipboard.writeText(link); toast('Link copied'); } };
+  const shareUrl=b.code?shortLink(b.code):link;
+  $('#shr').onclick=async()=>{ const text=`Snap a photo for ${b.title}!`+(b.code?` Event code: ${b.code}`:''); if(navigator.share){ try{ await navigator.share({title:b.title,text,url:shareUrl}); }catch(e){} } else { await navigator.clipboard.writeText(shareUrl); toast('Link copied'); } };
+  if(b.code) $('#cpy').onclick=async()=>{ try{ await navigator.clipboard.writeText(shortLink(b.code)); toast('Link copied'); }catch(e){ toast(shortLink(b.code)); } };
   $('#opn').onclick=()=>window.open(link,'_blank');
   const flag=async(k,v,el)=>{ try{ await adminApi('update',{gid:b.id,[k]:v}); b[k]=v; toast('Saved'); }catch(e){ el.checked=!v; toast(e.message); } };
   $('#op').onchange=e=>flag('is_open',e.target.checked,e.target);
@@ -401,10 +462,36 @@ function boothDetail(b){
   $('#rm').onclick=async()=>{ if(!confirm(`Remove the photobooth for "${b.title}"? The QR code will stop working. The gallery stays on your site.`)) return; try{ await adminApi('remove',{gid:b.id}); toast('Removed'); adminHome(); }catch(e){ toast(e.message); } };
 }
 
+/* ================= JOIN WITH CODE ================= */
+const fmtCode = c => String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
+const shortLink = code => baseUrl()+'?c='+code;
+async function joinWithCode(code){
+  code=fmtCode(code);
+  app.innerHTML=`<div class="center-msg"><div><div class="brand" style="justify-content:center"><i></i><b>Finding event…</b></div><div class="prog"><i></i></div></div></div>`;
+  try{ const r=await api('find',{code}); history.replaceState(null,'',baseUrl()+'?b='+encodeURIComponent(r.gid)); guestStart(r.gid); }
+  catch(e){ joinScreen(code,'No event found with that code. Check it and try again.'); }
+}
+function joinScreen(prefill='', err=''){
+  app.innerHTML=`<div class="welcome">
+    <div class="brand" style="justify-content:center;margin-bottom:34px"><i></i><b>JDX qrbooth</b></div>
+    <div class="eyebrow">Event photobooth</div><h1 style="font-size:clamp(32px,9vw,52px)">Join with a code</h1>
+    <div class="meta"><span>Enter the 6-character code from the host or the event poster.</span></div>
+    <form id="jf" style="max-width:360px;margin:0 auto;width:100%">
+      <label class="field"><input id="jc" class="codein" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123" value="${esc(prefill)}"></label>
+      ${err?`<p style="color:var(--bad);font-size:14px;margin:-4px 0 12px">${esc(err)}</p>`:''}
+      <button class="btn primary block" id="jb">Join event</button></form>
+    <a href="?admin" class="back" style="margin-top:34px;display:inline-block;text-decoration:none">Host sign in</a></div>`;
+  $('#jc').oninput=e=>{ e.target.value=fmtCode(e.target.value); };
+  $('#jf').onsubmit=e=>{ e.preventDefault(); const c=fmtCode($('#jc').value); if(c.length!==6) return toast('Codes are 6 characters'); joinWithCode(c); };
+}
+
 /* ================= Boot ================= */
 if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
-const gid=params.get('b');
-if(gid) guestStart(gid); else adminStart();
+const gid=params.get('b'), code=params.get('c');
+if(gid) guestStart(gid);
+else if(code) joinWithCode(code);
+else if(params.has('admin') || A.token) adminStart();
+else joinScreen();
 </script>
 </body>
 </html>

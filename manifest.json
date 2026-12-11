@@ -1,7 +1,7 @@
 {
   "name": "JDX qrbooth — Event Photobooth",
   "short_name": "JDX qrbooth",
-  "start_url": "./",
+  "start_url": "./?admin",
   "scope": "./",
   "display": "standalone",
   "background_color": "#0f0d13",

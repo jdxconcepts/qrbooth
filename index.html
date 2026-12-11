@@ -330,7 +330,18 @@ function preview(){
   const url=G.canvas.toDataURL('image/jpeg',0.7);
   app.innerHTML=`<div class="cam"><img class="shot" src="${url}" style="object-fit:contain" alt="Your photo">
     <div class="bar preview"><button class="btn ghost" id="rt" style="background:#0008">Retake</button><button class="btn primary" id="up" style="padding:16px 30px;font-size:17px">Send to gallery</button></div></div>`;
-  $('#rt').onclick=openCamera; $('#up').onclick=upload;
+  $('#rt').onclick=()=>{ G.prep=null; openCamera(); }; $('#up').onclick=upload;
+  G.prep=prepareUpload(); G.prep.catch(()=>{});   // get upload links while the guest looks at the preview
+}
+// Make the 3 copies and ask for their Google Drive upload links (no file is created yet)
+function prepareUpload(){
+  const canvas=G.canvas;
+  return (async()=>{
+    const [original, web, thumb] = await Promise.all([ resized(canvas,2400,0.9), resized(canvas,2048,0.82), resized(canvas,600,0.76) ]);
+    const s=await api('start',{ gid:G.booth.id, name:G.name, origin:location.origin, width:canvas.width, height:canvas.height,
+                                sizes:{ original:original.size, web:web.size, thumb:thumb.size } });
+    return { original, web, thumb, s };
+  })();
 }
 async function putDrive(url, blob){
   for(let i=0;i<3;i++){
@@ -345,12 +356,11 @@ async function putDrive(url, blob){
 async function upload(){
   const btn=$('#up'); btn.disabled=true; btn.textContent='Sending…';
   try{
-    const [original, web, thumb] = await Promise.all([ resized(G.canvas,2400,0.9), resized(G.canvas,2048,0.82), resized(G.canvas,600,0.76) ]);
-    G.blob=original;
-    const s=await api('start',{ gid:G.booth.id, name:G.name, origin:location.origin, width:G.canvas.width, height:G.canvas.height,
-                                sizes:{ original:original.size, web:web.size, thumb:thumb.size } });
-    const [webId, thumbId] = await Promise.all([ s.web?putDrive(s.web,web).catch(()=>null):null, s.thumb?putDrive(s.thumb,thumb).catch(()=>null):null ]);
-    const driveFileId=await putDrive(s.original, original);
+    let d; try{ d=await (G.prep||prepareUpload()); }catch(e){ d=await prepareUpload(); }
+    G.prep=null;
+    const { original, web, thumb, s } = d; G.blob=original;
+    // send all three copies to Google Drive at the same time
+    const [webId, thumbId, driveFileId] = await Promise.all([ s.web?putDrive(s.web,web).catch(()=>null):null, s.thumb?putDrive(s.thumb,thumb).catch(()=>null):null, putDrive(s.original, original) ]);
     await api('complete',{ ticket:s.ticket, driveFileId, webFileId:webId, thumbFileId:thumbId });
     guestDone();
   }catch(err){

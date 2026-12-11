@@ -130,6 +130,10 @@ a.btn{color:var(--text)}
 .stamp{bottom:190px}
 .codebox{font-family:var(--display);font-weight:800;font-size:38px;letter-spacing:.18em;text-align:center;padding:6px 0}
 .codein{text-align:center;font-family:var(--display);font-weight:800;font-size:30px!important;letter-spacing:.25em;text-transform:uppercase}
+.toast.top{bottom:auto;top:calc(96px + env(safe-area-inset-top))}
+.screenflash{position:fixed;inset:0;background:#fffaf0;z-index:30;opacity:0;pointer-events:none;transition:opacity .08s}
+.screenflash.on{opacity:1}
+.cam .top .r{display:flex;gap:10px}
 .seg{display:flex;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:4px;gap:4px;margin:0 0 14px}
 .seg button{flex:1;border:0;border-radius:9px;padding:11px;background:transparent;font-weight:700;cursor:pointer}
 .seg button.on{background:var(--accent);color:#fff}
@@ -145,7 +149,7 @@ const $ = (s, el=document) => el.querySelector(s);
 const app = $('#app');
 const params = new URLSearchParams(location.search);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function toast(msg, ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.remove('hidden'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.add('hidden'),ms); }
+function toast(msg, ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.toggle('top',!!document.querySelector('.cam')); t.classList.remove('hidden'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.add('hidden'),ms); }
 function ls(k,v){ try{ if(v===undefined) return localStorage.getItem(k); if(v===null) localStorage.removeItem(k); else localStorage.setItem(k,v);}catch(e){return null} }
 const relay = RELAY_URL || params.get('r') || ls('sb_relay') || '';
 const relayInFile = !!RELAY_URL;
@@ -165,7 +169,9 @@ const slug = s => String(s||'gallery').toLowerCase().replace(/[^a-z0-9]+/g,'-').
 const sleep = ms => new Promise(r=>setTimeout(r,ms));
 const ICON = {
   flip:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3l2-3h8l2 3h3v12H3z"/><path d="M9 13a3 3 0 0 1 5.2-2M15 13a3 3 0 0 1-5.2 2"/><path d="M14 9v2h2M10 17v-2H8"/></svg>',
-  close:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+  close:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  flash:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+  flashOff:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/><path d="M3 3l18 18"/></svg>'
 };
 
 /* ---------- QR + poster ---------- */
@@ -238,7 +244,7 @@ function applyFilterPixels(ctx,W,H,str){
 }
 
 /* ================= GUEST ================= */
-const G = { booth:null, name:'', stream:null, facing:'user', timer:true, frame:true, canvas:null, filter:0 };
+const G = { booth:null, name:'', stream:null, facing:'user', timer:true, frame:true, canvas:null, filter:0, flash:false, torchOK:false };
 
 async function guestStart(gid){
   app.innerHTML=`<div class="center-msg"><div><div class="brand" style="justify-content:center"><i></i><b>Loading…</b></div><div class="prog"><i></i></div></div></div>`;
@@ -267,7 +273,8 @@ async function openCamera(){
   stopStream(); const b=G.booth;
   app.innerHTML=`<div class="cam">
     <video id="v" playsinline autoplay muted class="${G.facing==='user'?'mirror':''}"></video>
-    <div class="top"><button class="round" id="x" aria-label="Close">${ICON.close}</button><span class="t">${esc(b.title)}</span><button class="round" id="fl" aria-label="Switch camera">${ICON.flip}</button></div>
+    <div class="top"><button class="round" id="x" aria-label="Close">${ICON.close}</button><span class="t">${esc(b.title)}</span><div class="r"><button class="round ${G.flash?'on':''}" id="fsh" aria-label="Flash">${G.flash?ICON.flash:ICON.flashOff}</button><button class="round" id="fl" aria-label="Switch camera">${ICON.flip}</button></div></div>
+    <div class="screenflash" id="sfl"></div>
     <div class="stamp ${G.frame?'':'hidden'}" id="st"><b>${esc(b.title)}</b><small>${esc([fmtDate(b.event_date),b.location].filter(Boolean).join(' · '))}</small></div>
     <div class="filters" id="fs">${FILTERS.map((f,i)=>`<button class="fchip ${i===G.filter?'on':''}" data-i="${i}">${esc(f.n)}</button>`).join('')}</div>
     <div class="count hidden" id="ct"></div><div class="flash" id="fx"></div>
@@ -275,6 +282,8 @@ async function openCamera(){
     <input type="file" id="fallback" accept="image/*" capture="${G.facing==='user'?'user':'environment'}" class="hidden">`;
   $('#x').onclick=()=>{ stopStream(); guestWelcome(); };
   $('#fl').onclick=()=>{ G.facing=G.facing==='user'?'environment':'user'; openCamera(); };
+  $('#fsh').onclick=e=>{ G.flash=!G.flash; e.currentTarget.classList.toggle('on',G.flash); e.currentTarget.innerHTML=G.flash?ICON.flash:ICON.flashOff;
+    if(G.flash) toast(G.facing==='environment'&&!G.torchOK ? 'This phone doesn’t allow the flash here — try the front camera' : (G.facing==='user'?'Screen flash on':'Flash on')); };
   $('#tm').onclick=e=>{ G.timer=!G.timer; e.currentTarget.classList.toggle('on',G.timer); e.currentTarget.textContent=G.timer?'3s':'OFF'; };
   const setFilter=i=>{ G.filter=(i+FILTERS.length)%FILTERS.length; $('#v').style.filter=FILTERS[G.filter].f; [...document.querySelectorAll('.fchip')].forEach(c=>c.classList.toggle('on',+c.dataset.i===G.filter)); document.querySelector(`.fchip[data-i="${G.filter}"]`)?.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'}); };
   setFilter(G.filter);
@@ -287,17 +296,28 @@ async function openCamera(){
   try{
     G.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:G.facing,width:{ideal:2560},height:{ideal:2560}},audio:false});
     const v=$('#v'); v.srcObject=G.stream; await v.play().catch(()=>{}); $('#sh').onclick=shoot;
+    try{ const tr=G.stream.getVideoTracks()[0]; G.torchOK=!!(tr.getCapabilities && tr.getCapabilities().torch); }catch(e){ G.torchOK=false; }
   }catch(err){ $('#v').classList.add('hidden'); $('#sh').onclick=()=>$('#fallback').click(); toast('Tap the button to use your camera'); }
 }
 function stopStream(){ if(G.stream){ G.stream.getTracks().forEach(t=>t.stop()); G.stream=null; } }
+function setTorch(on){
+  try{ const tr=G.stream&&G.stream.getVideoTracks()[0]; if(tr&&G.torchOK) return tr.applyConstraints({advanced:[{torch:on}]}).catch(()=>{}); }catch(e){}
+  return Promise.resolve();
+}
 async function shoot(){
   const sh=$('#sh'); sh.disabled=true;
+  const useTorch = G.flash && G.facing==='environment' && G.torchOK;
+  const useScreen = G.flash && G.facing==='user';
+  if(useTorch){ await setTorch(true); if(!G.timer) await sleep(400); }   // give the camera time to adjust to the light
   if(G.timer){ const ct=$('#ct'); ct.classList.remove('hidden'); for(const n of [3,2,1]){ ct.textContent=n; await sleep(900); } ct.classList.add('hidden'); }
-  const v=$('#v'); if(!v||!v.videoWidth){ sh.disabled=false; return; }
+  const v=$('#v'); if(!v||!v.videoWidth){ sh.disabled=false; if(useTorch) setTorch(false); return; }
+  if(useScreen){ $('#sfl').classList.add('on'); await sleep(350); }    // light up the face with the screen
   const fx=$('#fx'); fx.classList.remove('go'); void fx.offsetWidth; fx.classList.add('go');
   const vw=v.videoWidth, vh=v.videoHeight, sw=v.clientWidth, shh=v.clientHeight;
   const sc=Math.max(sw/vw, shh/vh), cw=sw/sc, chh=shh/sc;
   G.canvas=await compose(v,cw,chh,G.facing==='user',[(vw-cw)/2,(vh-chh)/2]);
+  if(useScreen) $('#sfl')?.classList.remove('on');
+  if(useTorch) await setTorch(false);
   stopStream(); preview();
 }
 async function compose(src,w,h,mirror,crop=[0,0]){

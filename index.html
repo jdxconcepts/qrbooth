@@ -244,7 +244,7 @@ function applyFilterPixels(ctx,W,H,str){
 }
 
 /* ================= GUEST ================= */
-const G = { booth:null, name:'', stream:null, facing:'user', timer:true, frame:true, canvas:null, filter:0, flash:false, torchOK:false };
+const G = { booth:null, name:'', stream:null, facing:'user', timer:3, frame:true, canvas:null, filter:0, flash:false, torchOK:false };
 
 async function guestStart(gid){
   app.innerHTML=`<div class="center-msg"><div><div class="brand" style="justify-content:center"><i></i><b>Loading…</b></div><div class="prog"><i></i></div></div></div>`;
@@ -278,13 +278,14 @@ async function openCamera(){
     <div class="stamp ${G.frame?'':'hidden'}" id="st"><b>${esc(b.title)}</b><small>${esc([fmtDate(b.event_date),b.location].filter(Boolean).join(' · '))}</small></div>
     <div class="filters" id="fs">${FILTERS.map((f,i)=>`<button class="fchip ${i===G.filter?'on':''}" data-i="${i}">${esc(f.n)}</button>`).join('')}</div>
     <div class="count hidden" id="ct"></div><div class="flash" id="fx"></div>
-    <div class="bar"><button class="round ${G.timer?'on':''}" id="tm">${G.timer?'3s':'OFF'}</button><button class="shutter" id="sh" aria-label="Take photo"></button><button class="round ${G.frame?'on':''}" id="fr">TAG</button></div></div>
+    <div class="bar"><button class="round ${G.timer?'on':''}" id="tm" aria-label="Timer">${G.timer?G.timer+'s':'OFF'}</button><button class="shutter" id="sh" aria-label="Take photo"></button><button class="round ${G.frame?'on':''}" id="fr">TAG</button></div></div>
     <input type="file" id="fallback" accept="image/*" capture="${G.facing==='user'?'user':'environment'}" class="hidden">`;
   $('#x').onclick=()=>{ stopStream(); guestWelcome(); };
   $('#fl').onclick=()=>{ G.facing=G.facing==='user'?'environment':'user'; openCamera(); };
   $('#fsh').onclick=e=>{ G.flash=!G.flash; e.currentTarget.classList.toggle('on',G.flash); e.currentTarget.innerHTML=G.flash?ICON.flash:ICON.flashOff;
     if(G.flash) toast(G.facing==='environment'&&!G.torchOK ? 'This phone doesn’t allow the flash here — try the front camera' : (G.facing==='user'?'Screen flash on':'Flash on')); };
-  $('#tm').onclick=e=>{ G.timer=!G.timer; e.currentTarget.classList.toggle('on',G.timer); e.currentTarget.textContent=G.timer?'3s':'OFF'; };
+  const TIMERS=[3,5,10,0];   // tap to cycle: 3s → 5s → 10s → off
+  $('#tm').onclick=e=>{ G.timer=TIMERS[(TIMERS.indexOf(G.timer)+1)%TIMERS.length]; e.currentTarget.classList.toggle('on',!!G.timer); e.currentTarget.textContent=G.timer?G.timer+'s':'OFF'; toast(G.timer?`${G.timer}-second timer`:'Timer off',1200); };
   const setFilter=i=>{ G.filter=(i+FILTERS.length)%FILTERS.length; $('#v').style.filter=FILTERS[G.filter].f; [...document.querySelectorAll('.fchip')].forEach(c=>c.classList.toggle('on',+c.dataset.i===G.filter)); document.querySelector(`.fchip[data-i="${G.filter}"]`)?.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'}); };
   setFilter(G.filter);
   $('#fs').onclick=e=>{ const c=e.target.closest('.fchip'); if(c) setFilter(+c.dataset.i); };
@@ -309,7 +310,7 @@ async function shoot(){
   const useTorch = G.flash && G.facing==='environment' && G.torchOK;
   const useScreen = G.flash && G.facing==='user';
   if(useTorch){ await setTorch(true); if(!G.timer) await sleep(400); }   // give the camera time to adjust to the light
-  if(G.timer){ const ct=$('#ct'); ct.classList.remove('hidden'); for(const n of [3,2,1]){ ct.textContent=n; await sleep(900); } ct.classList.add('hidden'); }
+  if(G.timer){ const ct=$('#ct'); ct.classList.remove('hidden'); for(let n=G.timer;n>0;n--){ ct.textContent=n; await sleep(900); } ct.classList.add('hidden'); }
   const v=$('#v'); if(!v||!v.videoWidth){ sh.disabled=false; if(useTorch) setTorch(false); return; }
   if(useScreen){ $('#sfl').classList.add('on'); await sleep(350); }    // light up the face with the screen
   const fx=$('#fx'); fx.classList.remove('go'); void fx.offsetWidth; fx.classList.add('go');

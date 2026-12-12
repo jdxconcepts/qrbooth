@@ -130,6 +130,13 @@ a.btn{color:var(--text)}
 .stamp{bottom:190px}
 .codebox{font-family:var(--display);font-weight:800;font-size:38px;letter-spacing:.18em;text-align:center;padding:6px 0}
 .codein{text-align:center;font-family:var(--display);font-weight:800;font-size:30px!important;letter-spacing:.25em;text-transform:uppercase}
+@media (orientation:landscape) and (max-height:560px){
+  .cam .bar{padding:10px 24px calc(12px + env(safe-area-inset-bottom))}
+  .shutter{width:66px;height:66px}
+  .filters{bottom:calc(88px + env(safe-area-inset-bottom))}
+  .stamp{bottom:136px}.stamp b{font-size:18px}.stamp small{font-size:12px}
+  .cam .top{padding-top:max(8px,env(safe-area-inset-top))}
+}
 .toast.top{bottom:auto;top:calc(96px + env(safe-area-inset-top))}
 .screenflash{position:fixed;inset:0;background:#fffaf0;z-index:30;opacity:0;pointer-events:none;transition:opacity .08s}
 .screenflash.on{opacity:1}
@@ -243,6 +250,36 @@ function applyFilterPixels(ctx,W,H,str){
   ctx.putImageData(img,0,0);
 }
 
+/* ================= ORIENTATION ================= */
+// Works even with the phone's rotation lock on: the motion sensor tells us how
+// the phone is held, so sideways photos are saved as proper landscape photos.
+const ORI={ beta:null, gamma:null, on:false };
+function startOrientation(){
+  if(ORI.on) return; ORI.on=true;
+  const listen=()=>window.addEventListener('deviceorientation',e=>{ if(e.beta!=null){ ORI.beta=e.beta; ORI.gamma=e.gamma; } },{passive:true});
+  listen();                                                    // harmless if no permission yet
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined' && typeof DeviceOrientationEvent.requestPermission==='function')
+      DeviceOrientationEvent.requestPermission().catch(()=>{});   // iPhone (and some browsers) ask once
+  }catch(e){}
+}
+function deviceAngle(){                    // 0 upright · 90 turned left · 270 turned right · 180 upside down
+  const b=ORI.beta, g=ORI.gamma; if(b==null||g==null) return null;
+  if(Math.abs(g)>60) return g<0?90:270;
+  if(b<-45) return 180;
+  return 0;
+}
+function screenAngle(){ try{ if(screen.orientation&&typeof screen.orientation.angle==='number') return screen.orientation.angle; }catch(e){} return ((window.orientation||0)+360)%360; }
+function photoRotation(){ const d=deviceAngle(); return d==null?0:((d-screenAngle())%360+360)%360; }
+function rotateCanvas(src,r){
+  if(!r) return src;
+  const c=document.createElement('canvas'), x=c.getContext('2d');
+  if(r===180){ c.width=src.width; c.height=src.height; x.translate(c.width,c.height); x.rotate(Math.PI); }
+  else { c.width=src.height; c.height=src.width;
+         if(r===90){ x.translate(0,c.height); x.rotate(-Math.PI/2); } else { x.translate(c.width,0); x.rotate(Math.PI/2); } }
+  x.drawImage(src,0,0); x.setTransform(1,0,0,1,0,0); return c;   // reset so the tag is drawn upright
+}
+
 /* ================= GUEST ================= */
 const G = { booth:null, name:'', stream:null, facing:'user', timer:3, frame:true, canvas:null, filter:0, flash:false, torchOK:false };
 
@@ -267,7 +304,7 @@ function guestWelcome(){
     <button class="btn primary" id="go">Open camera</button>
     ${b.show_gallery?`<a class="btn ghost" href="${esc(b.gallery_url)}" style="max-width:360px;margin:12px auto 0;width:100%;text-decoration:none">See the gallery</a>`:''}
     <p class="muted" style="font-size:13px;margin-top:22px">Photos go straight to the event gallery by JDX Concepts.</p></div>`;
-  $('#go').onclick=()=>{ G.name=$('#nm').value.trim(); ls('pb_name',G.name); openCamera(); };
+  $('#go').onclick=()=>{ G.name=$('#nm').value.trim(); ls('pb_name',G.name); startOrientation(); openCamera(); };
 }
 async function openCamera(){
   stopStream(); const b=G.booth;
@@ -316,29 +353,31 @@ async function shoot(){
   const fx=$('#fx'); fx.classList.remove('go'); void fx.offsetWidth; fx.classList.add('go');
   const vw=v.videoWidth, vh=v.videoHeight, sw=v.clientWidth, shh=v.clientHeight;
   const sc=Math.max(sw/vw, shh/vh), cw=sw/sc, chh=shh/sc;
-  G.canvas=await compose(v,cw,chh,G.facing==='user',[(vw-cw)/2,(vh-chh)/2]);
+  G.canvas=await compose(v,cw,chh,G.facing==='user',[(vw-cw)/2,(vh-chh)/2],photoRotation());
   if(useScreen) $('#sfl')?.classList.remove('on');
   if(useTorch) await setTorch(false);
   stopStream(); preview();
 }
-async function compose(src,w,h,mirror,crop=[0,0]){
-  const MAX=2400, s=Math.min(1,MAX/Math.max(w,h)), W=Math.round(w*s), H=Math.round(h*s);
-  const c=document.createElement('canvas'); c.width=W; c.height=H; const x=c.getContext('2d');
+async function compose(src,w,h,mirror,crop=[0,0],rot=0){
+  const MAX=2400, s=Math.min(1,MAX/Math.max(w,h)), W0=Math.round(w*s), H0=Math.round(h*s);
+  let c=document.createElement('canvas'); c.width=W0; c.height=H0; let x=c.getContext('2d');
   const fstr=FILTERS[G.filter].f;
-  x.save(); if(mirror){ x.translate(W,0); x.scale(-1,1); }
+  x.save(); if(mirror){ x.translate(W0,0); x.scale(-1,1); }
   if(fstr!=='none' && canvasFilterOK) x.filter=fstr;
-  x.drawImage(src,crop[0],crop[1],w,h,0,0,W,H); x.restore();
-  if(fstr!=='none' && !canvasFilterOK) applyFilterPixels(x,W,H,fstr);
+  x.drawImage(src,crop[0],crop[1],w,h,0,0,W0,H0); x.restore();
+  if(fstr!=='none' && !canvasFilterOK) applyFilterPixels(x,W0,H0,fstr);
+  if(rot){ c=rotateCanvas(c,rot); x=c.getContext('2d'); }        // phone held sideways → upright photo
+  const W=c.width, H=c.height, U=Math.min(W,H*0.75);              // text sized for portrait or landscape
   if(G.frame){
-    await document.fonts.ready; const b=G.booth, band=Math.round(H*0.17);
+    await document.fonts.ready; const b=G.booth, band=Math.round(Math.min(H*0.17,U*0.2));
     const gr=x.createLinearGradient(0,H-band*1.6,0,H); gr.addColorStop(0,'rgba(0,0,0,0)'); gr.addColorStop(1,'rgba(0,0,0,.65)');
     x.fillStyle=gr; x.fillRect(0,H-band*1.6,W,band*1.6);
     x.textAlign='center'; x.fillStyle='#fff'; x.shadowColor='rgba(0,0,0,.5)'; x.shadowBlur=W*0.01;
-    let fs=Math.round(W*0.065); x.font=`800 ${fs}px "Bricolage Grotesque", sans-serif`;
+    let fs=Math.round(U*0.065); x.font=`800 ${fs}px "Bricolage Grotesque", sans-serif`;
     while(x.measureText(b.title).width>W*0.9&&fs>14){ fs-=2; x.font=`800 ${fs}px "Bricolage Grotesque", sans-serif`; }
     x.fillText(b.title,W/2,H-band*0.55);
     const meta=[fmtDate(b.event_date),b.location].filter(Boolean).join('  ·  ');
-    if(meta){ x.font=`500 ${Math.round(W*0.03)}px Inter, sans-serif`; x.fillText(meta,W/2,H-band*0.22); }
+    if(meta){ x.font=`500 ${Math.round(U*0.03)}px Inter, sans-serif`; x.fillText(meta,W/2,H-band*0.22); }
   }
   return c;
 }

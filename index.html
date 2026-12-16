@@ -62,6 +62,11 @@ a.btn{color:var(--text)}
 .welcome .btn.primary{max-width:360px;margin:0 auto;width:100%;font-size:18px;padding:18px}
 .cam{position:fixed;inset:0;background:#000;display:flex;flex-direction:column}
 .cam video,.cam img.shot{flex:1;width:100%;height:100%;object-fit:cover;min-height:0}
+.cam video#v{object-fit:contain}   /* show the whole camera picture, like the phone's own camera app */
+.zooms{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(178px + env(safe-area-inset-bottom));display:flex;gap:6px;background:#0006;border-radius:99px;padding:4px}
+.zooms button{border:0;background:none;color:#fff;font:600 12px var(--body,sans-serif);width:40px;height:40px;border-radius:50%;cursor:pointer}
+.zooms button.on{background:#fff;color:#111}
+@media (orientation:landscape) and (max-height:560px){.zooms{bottom:calc(132px + env(safe-area-inset-bottom))}}
 .cam video.mirror{transform:scaleX(-1)}
 .cam .top{position:absolute;top:0;left:0;right:0;padding:max(14px,env(safe-area-inset-top)) 16px 14px;display:flex;justify-content:space-between;align-items:center;background:linear-gradient(#000a,transparent)}
 .cam .top .t{font-family:var(--display);font-weight:700;font-size:17px;text-shadow:0 1px 6px #000}
@@ -423,6 +428,7 @@ async function openCamera(){
     <div class="screenflash" id="sfl"></div>
     <div class="stamp ${G.frame?'':'hidden'}" id="st"><b>${esc(b.title)}</b><small>${esc([fmtDate(b.event_date),b.location].filter(Boolean).join(' · '))}</small></div>
     <div class="filters" id="fs">${FILTERS.map((f,i)=>`<button class="fchip ${i===G.filter?'on':''}" data-i="${i}">${esc(f.n)}</button>`).join('')}</div>
+    <div class="zooms hidden" id="zm"></div>
     <div class="count hidden" id="ct"></div><div class="flash" id="fx"></div>
     <div class="bar"><button class="round ${G.timer?'on':''}" id="tm" aria-label="Timer">${G.timer?G.timer+'s':'OFF'}</button><button class="shutter" id="sh" aria-label="Take photo"></button><button class="round ${G.frame?'on':''}" id="fr">TAG</button></div></div>
     <input type="file" id="fallback" accept="image/*" capture="${G.facing==='user'?'user':'environment'}" class="hidden">`;
@@ -442,17 +448,63 @@ async function openCamera(){
   $('#fr').onclick=e=>{ G.frame=!G.frame; e.currentTarget.classList.toggle('on',G.frame); $('#st').classList.toggle('hidden',!G.frame); };
   $('#fallback').onchange=async e=>{ const f=e.target.files[0]; if(!f) return; const bmp=await createImageBitmap(f,{imageOrientation:'from-image'}); G.base=await compose(bmp,bmp.width,bmp.height,false); G.rot=0; await render(); preview(); };
   try{
-    G.camLand = innerWidth>innerHeight;      // landscape screen → landscape camera feed (full screen, full resolution)
-    G.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:G.facing,width:{ideal:G.camLand?3840:2160},height:{ideal:G.camLand?2160:3840}},audio:false});
+    // Ask for the camera's full 4:3 sensor (what the phone's camera app uses), then raise to its top resolution
+    G.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:G.facing,width:{ideal:4032},height:{ideal:3024}},audio:false});
+    const tr=G.stream.getVideoTracks()[0]; let caps={};
+    try{ caps=tr.getCapabilities?tr.getCapabilities():{}; }catch(e){}
+    if(caps.width&&caps.height&&caps.width.max&&caps.height.max){
+      const W=caps.width.max, H=caps.height.max, r=Math.max(W,H)/Math.min(W,H);
+      // full sensor is usually 4:3; if the top size is a wide 16:9 crop, keep 4:3 instead
+      const tw = r>1.5 ? Math.round(Math.min(W,H)*4/3) : Math.max(W,H), th = Math.min(W,H);
+      await tr.applyConstraints(W>=H?{width:{ideal:tw},height:{ideal:th}}:{width:{ideal:th},height:{ideal:tw}}).catch(()=>{});
+    }
     const v=$('#v'); v.srcObject=G.stream; await v.play().catch(()=>{}); $('#sh').onclick=shoot;
-    try{ const tr=G.stream.getVideoTracks()[0]; G.torchOK=!!(tr.getCapabilities && tr.getCapabilities().torch); }catch(e){ G.torchOK=false; }
+    G.torchOK=!!caps.torch;
+    G.ic=null; try{ if(window.ImageCapture) G.ic=new ImageCapture(tr); }catch(e){}
+    setupZoom(tr,caps);
   }catch(err){ $('#v').classList.add('hidden'); $('#sh').onclick=()=>$('#fallback').click(); toast('Tap the button to use your camera'); }
 }
-// When the screen rotates, restart the camera in the new shape
-let rotT=null;
-window.addEventListener('resize',()=>{ clearTimeout(rotT); rotT=setTimeout(()=>{
-  if(G.stream && document.getElementById('v') && (innerWidth>innerHeight)!==G.camLand) openCamera();
-},350); });
+// Zoom buttons from the phone's own camera range (0.5× wide angle only where the phone offers it)
+function setupZoom(tr,caps){
+  const z=caps&&caps.zoom, el=$('#zm'); if(!el||!z||!(z.max>z.min)) return;
+  const steps=[]; if(z.min<1) steps.push(z.min); if(z.min<=1&&z.max>=1) steps.push(1); if(z.max>=2) steps.push(2); if(z.max>=5) steps.push(5);
+  if(steps.length<2) return;
+  const start=steps.includes(1)?1:steps[0];
+  const set=val=>{ tr.applyConstraints({advanced:[{zoom:val}]}).catch(()=>{}); G.zoom=val;
+    [...el.children].forEach(b=>b.classList.toggle('on',+b.dataset.z===val)); };
+  el.innerHTML=steps.map(v=>`<button data-z="${v}">${(Math.round(v*10)/10).toString().replace(/^0\./,'.')}×</button>`).join('');
+  el.classList.remove('hidden'); el.onclick=e=>{ const b=e.target.closest('button'); if(b) set(+b.dataset.z); };
+  set(G.zoom&&steps.includes(G.zoom)?G.zoom:start);
+}
+// Take a real still photo with the phone's camera (full sensor, phone's own processing).
+// Its orientation is matched against the live picture so it always comes out the right way.
+async function stillPhoto(v){
+  if(!G.ic) return null;
+  try{
+    const blob=await Promise.race([G.ic.takePhoto(), sleep(5000).then(()=>null)]); if(!blob) return null;
+    const bmp=await createImageBitmap(blob,{imageOrientation:'from-image'});
+    const N=24, vg=gray(v,v.videoWidth,v.videoHeight,0,false,N), vLand=v.videoWidth>=v.videoHeight;
+    let best=null;
+    for(const r of [0,90,180,270]) for(const m of [false,true]){
+      const land = (r%180===0) ? bmp.width>=bmp.height : bmp.height>=bmp.width; if(land!==vLand) continue;
+      const sc=corr(vg,gray(bmp,bmp.width,bmp.height,r,m,N)); if(!best||sc>best.sc) best={r,m,sc};
+    }
+    G.stillBest=best; if(!best||best.sc<0.45) return null;                 // can't be sure → use the live picture instead
+    if(!best.r&&!best.m) return bmp;
+    const c=document.createElement('canvas'); const sw=best.r%180?bmp.height:bmp.width, sh=best.r%180?bmp.width:bmp.height;
+    c.width=sw; c.height=sh; const x=c.getContext('2d'); x.translate(sw/2,sh/2); if(best.m) x.scale(-1,1); x.rotate(best.r*Math.PI/180);
+    x.drawImage(bmp,-bmp.width/2,-bmp.height/2); return c;
+  }catch(e){ G.stillErr=String(e); return null; }
+}
+function gray(src,w,h,r,m,N){
+  const c=document.createElement('canvas'); c.width=c.height=N; const x=c.getContext('2d');
+  x.translate(N/2,N/2); if(m) x.scale(-1,1); x.rotate(r*Math.PI/180);   // same steps as the final photo
+  x.drawImage(src,0,0,w,h,-N/2,-N/2,N,N);
+  const d=x.getImageData(0,0,N,N).data, g=new Float32Array(N*N);
+  for(let i=0;i<g.length;i++) g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11; return g;
+}
+function corr(a,b){ let ma=0,mb=0; for(let i=0;i<a.length;i++){ma+=a[i];mb+=b[i];} ma/=a.length; mb/=b.length;
+  let n=0,da=0,db=0; for(let i=0;i<a.length;i++){const x=a[i]-ma,y=b[i]-mb; n+=x*y; da+=x*x; db+=y*y;} return n/Math.sqrt(da*db||1); }
 function stopStream(){ if(G.stream){ G.stream.getTracks().forEach(t=>t.stop()); G.stream=null; } }
 function setTorch(on){
   try{ const tr=G.stream&&G.stream.getVideoTracks()[0]; if(tr&&G.torchOK) return tr.applyConstraints({advanced:[{torch:on}]}).catch(()=>{}); }catch(e){}
@@ -467,17 +519,17 @@ async function shoot(){
   const v=$('#v'); if(!v||!v.videoWidth){ sh.disabled=false; if(useTorch) setTorch(false); return; }
   if(useScreen){ $('#sfl').classList.add('on'); await sleep(350); }    // light up the face with the screen
   const fx=$('#fx'); fx.classList.remove('go'); void fx.offsetWidth; fx.classList.add('go');
-  const vw=v.videoWidth, vh=v.videoHeight, sw=v.clientWidth, shh=v.clientHeight;
-  const sc=Math.max(sw/vw, shh/vh); let cw=sw/sc, chh=shh/sc;
-  if(cw*chh < vw*vh*0.6){ cw=vw; chh=vh; }        // feed and screen don't match → keep the whole photo
-  G.base=await compose(v,cw,chh,G.facing==='user',[(vw-cw)/2,(vh-chh)/2],photoRotation()); G.rot=0; G.source='camera';
+  const rot=photoRotation();
+  const still=await stillPhoto(v);                  // real photo from the camera; falls back to the live picture
+  const src=still||v, w=still?still.width:v.videoWidth, h=still?still.height:v.videoHeight;
+  G.base=await compose(src,w,h,G.facing==='user',[0,0],rot); G.rot=0; G.source='camera';   // whole frame, no cropping
   await render();
   if(useScreen) $('#sfl')?.classList.remove('on');
   if(useTorch) await setTorch(false);
   stopStream(); preview();
 }
 async function compose(src,w,h,mirror,crop=[0,0],rot=0){
-  const MAX=2400, s=Math.min(1,MAX/Math.max(w,h)), W0=Math.round(w*s), H0=Math.round(h*s);
+  const MAX=3200, s=Math.min(1,MAX/Math.max(w,h)), W0=Math.round(w*s), H0=Math.round(h*s);
   let c=document.createElement('canvas'); c.width=W0; c.height=H0; let x=c.getContext('2d');
   const fstr=FILTERS[G.filter].f;
   x.save(); if(mirror){ x.translate(W0,0); x.scale(-1,1); }
@@ -566,7 +618,7 @@ function schedulePrep(){
 function prepareUpload(){
   const canvas=G.canvas;
   return (async()=>{
-    const [original, web, thumb] = await Promise.all([ resized(canvas,2400,0.9), resized(canvas,2048,0.82), resized(canvas,600,0.76) ]);
+    const [original, web, thumb] = await Promise.all([ resized(canvas,3200,0.9), resized(canvas,2048,0.82), resized(canvas,600,0.76) ]);
     const s=await api('start',{ gid:G.booth.id, name:G.name, origin:location.origin, width:canvas.width, height:canvas.height, source:G.source||'camera',
                                 sizes:{ original:original.size, web:web.size, thumb:thumb.size } });
     return { original, web, thumb, s };
